@@ -1,0 +1,156 @@
+openapi: 3.1.0
+info:
+  title: Job Receipts
+  version: 0.1.0
+  description: 登记任务并查询受理回执。服务只登记请求，不执行任务。
+paths:
+  /api/v1/jobs:
+    post:
+      operationId: acceptJob
+      summary: 提交一次请求或重试已有请求
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+      requestBody:
+        required: true
+        description: 接受 UTF-8 JSON，最大 1 MiB。重试时保留相同的键和请求内容。
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobRequest'
+            example: { name: demo.echo, parameters: { message: hello } }
+      responses:
+        '201':
+          description: 新建回执
+          headers:
+            X-Trace-Id: { $ref: '#/components/headers/Trace' }
+            Idempotency-Replayed: { $ref: '#/components/headers/Replayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '200':
+          description: 返回已有回执
+          headers:
+            X-Trace-Id: { $ref: '#/components/headers/Trace' }
+            Idempotency-Replayed: { $ref: '#/components/headers/Replayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listJobs
+      summary: 按受理顺序分页查询
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: cursor
+          in: query
+          description: 首次省略，之后原样传回上一页的 nextCursor
+          schema: { $ref: '#/components/schemas/Cursor' }
+      responses:
+        '200':
+          description: 回执列表
+          headers:
+            X-Trace-Id: { $ref: '#/components/headers/Trace' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+  /api/v1/jobs/{jobId}:
+    get:
+      operationId: getJob
+      summary: 按标识查询回执
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 单条回执
+          headers:
+            X-Trace-Id: { $ref: '#/components/headers/Trace' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '404': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+components:
+  headers:
+    Trace:
+      required: true
+      description: 当前 HTTP 请求的追踪标识
+      schema: { type: string, format: uuid }
+    Replayed:
+      required: true
+      description: 返回已有回执时为 true
+      schema: { type: boolean }
+  responses:
+    Error:
+      description: 请求失败，详见 error.code 和 error.traceId
+      headers:
+        X-Trace-Id: { $ref: '#/components/headers/Trace' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorBody' }
+  schemas:
+    JobName:
+      type: string
+      pattern: '^[a-z][a-z0-9._-]{0,63}$'
+    JobRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: '#/components/schemas/JobName' }
+        parameters: { type: object, additionalProperties: true }
+    Receipt:
+      type: object
+      additionalProperties: false
+      required: [jobId, name, state]
+      properties:
+        jobId: { type: string, format: uuid }
+        name: { $ref: '#/components/schemas/JobName' }
+        state: { type: string, const: accepted }
+    Cursor:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{54}==$'
+    JobPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor, hasMore]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Receipt' }
+        nextCursor:
+          oneOf:
+            - { $ref: '#/components/schemas/Cursor' }
+            - { type: 'null' }
+        hasMore: { type: boolean }
+    ErrorInfo:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable, details, traceId]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        details: { type: object, additionalProperties: true }
+        traceId: { type: string, format: uuid }
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/ErrorInfo' }
